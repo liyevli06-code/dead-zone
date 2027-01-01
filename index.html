@@ -1566,24 +1566,28 @@ function leave(){const p=peer;active=false;isHost=false;code='';conns.clear();fo
 function sendTo(id,m){const c=conns.get(id);if(!c||!c.open)return;const d=c.dataChannel;if(m.t==='sn'&&d&&d.bufferedAmount>64000)return;try{c.send(m)}catch(e){}}
 function send(m,except){for(const id of conns.keys())if(id!==except)sendTo(id,m)}
 /* ---------- mikrofon ---------- */
-async function mic(flag){if(!flag){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}an=null;for(const c of calls.values())c.close();calls.clear();return false}
+async function mic(flag,echo){if(!flag){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}an=null;for(const c of calls.values())c.close();calls.clear();return false}
 if(stream)return true;if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('Mikrofon üçün oyunu https ünvanından aç');
-stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:false}});
+stream=await navigator.mediaDevices.getUserMedia({/* əks-səda/küy emalı telefonu və kompüteri "zəng rejimi"nə keçirib oyun səsini korlayır: yalnız dinamik rejimində açılır */
+audio:{echoCancellation:!!echo,noiseSuppression:!!echo,autoGainControl:false}});
 SND.init();const ac=SND.ctx;an=ac.createAnalyser();an.fftSize=1024;ac.createMediaStreamSource(stream).connect(an);buf=new Float32Array(an.fftSize);
 for(const id of conns.keys())callPeer(id);return true}
+async function remode(echo){if(!stream)return false;await mic(false);return mic(true,echo)}
 function callPeer(id){if(!peer||!stream)return;const old=calls.get(id);if(old)old.close();calls.set(id,peer.call(id,stream))}
 /* host oyunçuların siyahısını verəndə qonaqlar bir-birinə də səs kanalı açır */
 function syncVoice(ids){if(!stream||!peer)return;for(const id of ids)if(id!==peer.id&&!calls.has(id))callPeer(id)}
 function level(){if(!an)return 0;an.getFloatTimeDomainData(buf);let s=0;for(let i=0;i<buf.length;i++)s+=buf[i]*buf[i];const r=Math.sqrt(s/buf.length);floor=r<floor?r:floor+(r-floor)*.002;return r}
 /* səsin güclənməsi -> zombilərin eşitmə radiusu (0 = eşitmir) */
 function loudness(r){const th=Math.max(.025,floor*3);return r<th?0:Math.round(10+Math.min(1,(r-th)/.22)*32)}
-function addVoice(id,s){dropVoice(id);SND.init();const ac=SND.ctx;if(!ac)return;const el=new Audio();el.muted=true;el.srcObject=s;el.play().catch(()=>{});
+function addVoice(id,s){dropAudio(id);SND.init();const ac=SND.ctx;if(!ac)return;const el=new Audio();el.muted=true;el.srcObject=s;el.play().catch(()=>{});
 const src=ac.createMediaStreamSource(s),f=ac.createBiquadFilter(),g=ac.createGain(),p=ac.createStereoPanner?ac.createStereoPanner():null;f.type='lowpass';f.frequency.value=12000;src.connect(f);f.connect(g);if(p){g.connect(p);p.connect(ac.destination)}else g.connect(ac.destination);voices.set(id,{el,src,f,g,p,s})}
-function dropVoice(id){const v=voices.get(id);if(v){try{v.src.disconnect();v.g.disconnect()}catch(e){}v.el.srcObject=null;voices.delete(id)}const c=calls.get(id);if(c){c.close();calls.delete(id)}}
+/* gələn səsi silmək bizim çıxan zəngimizə toxunmamalıdır */
+function dropAudio(id){const v=voices.get(id);if(v){try{v.src.disconnect();v.g.disconnect()}catch(e){}v.el.srcObject=null;voices.delete(id)}}
+function dropVoice(id){dropAudio(id);const c=calls.get(id);if(c){c.close();calls.delete(id)}}
 /* yaxında: 3D səs; uzaqda: zəif, boğuq "radio" */
 function place(id,dx,dz,yaw,vol){const v=voices.get(id);if(!v)return;const d=Math.hypot(dx,dz),near=Math.max(0,Math.min(1,1-(d-4)/36));
 v.g.gain.value=vol*(.45+.75*near);v.f.frequency.value=near>0?2600+9000*near:2600;if(v.p)v.p.pan.value=d<1?0:Math.max(-1,Math.min(1,-(dx*Math.cos(yaw)-dz*Math.sin(yaw))/d))*.8*near}
-return{host,join,leave,send,sendTo,mic,level,loudness,syncVoice,place,on,
+return{host,join,leave,send,sendTo,mic,remode,level,loudness,syncVoice,place,on,
 get active(){return active},get isHost(){return active&&isHost},get client(){return active&&!isHost},get code(){return code},get id(){return peer&&peer.id},get micOn(){return!!stream},get voiceCount(){return voices.size},get peers(){return[...conns.keys()]}}
 })();
 </script>
@@ -1627,7 +1631,7 @@ const cam={yaw:Math.PI,pitch:.32,dist:5.4,x:0,y:3,z:0};
 const P={x:0,z:0,y:0,vy:0,a:0,phase:0,speed:0,crouch:false,cool:0,reload:0,swing:0,aim:0,lamp:false,moving:false,walk:false,stepT:0,exhausted:false};
 const keys={},touch={jx:0,jy:0,sprint:false,attack:false};
 const MPKEY='deadzone_mp_v1';let saveKey=KEY;
-const settings={voice:1,name:'',master:.8,music:.5,sfx:.8,amb:.6,sens:1,assist:true,gfx:null};
+const settings={micEcho:false,voice:1,name:'',master:.8,music:.5,sfx:.8,amb:.6,sens:1,assist:true,gfx:null};
 const isTouch=matchMedia('(pointer:coarse)').matches||'ontouchstart'in window;
 function store(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}
 function load(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}}
@@ -1916,7 +1920,7 @@ UI.show('settings','Parametrlər',`<h3>Qrafika</h3><div class="row">${[['low','A
 +sl('scale','Render ölçüsü',.5,1.25)+sel('aa','Kənar hamarlama (FXAA)',['Sönülü','Açıq'])+(GFX.hasDepth?sel('ao','Ambient occlusion',['Sönülü','Orta','Yüksək']):'<p class="empty">Ambient occlusion bu cihazda dəstəklənmir.</p>')
 +sel('post','Post-emal',['Sönülü','Parıltı + rəng','+ İtiləmə','+ Film dənəsi'])+sl('view','Görüş məsafəsi',.6,1.5)+sel('effects','Effekt keyfiyyəti',L)
 +(GFX.hasDepth?chk('ssr','Yaş səthlərdə ekran əksetməsi')+chk('motion','Hərəkət bulanıqlığı')+chk('dof','Nişan alanda sahə dərinliyi'):'')+chk('hitfx','Zərbə effekti (hit stop, kamera)')+chk('adapt','Avtomatik keyfiyyət (FPS düşəndə)')
-+`<div class="row">${UI.btn('Qrafikanı sıfırla','gfxreset')}</div><h3>Səs və idarəetmə</h3>`+r('master','Ümumi səs')+r('voice','Oyunçuların səsi',0,2,.1)+r('music','Musiqi')+r('sfx','Effektlər')+r('amb','Ətraf mühit')+r('sens','Kamera həssaslığı',.3,2.5,.1)+`<label class="line"><span>Nişan köməyi</span><input type="checkbox" data-set="assist" ${settings.assist?'checked':''}></label>`,{keep})}
++`<div class="row">${UI.btn('Qrafikanı sıfırla','gfxreset')}</div><h3>Səs və idarəetmə</h3>`+r('master','Ümumi səs')+r('voice','Oyunçuların səsi',0,2,.1)+r('music','Musiqi')+r('sfx','Effektlər')+r('amb','Ətraf mühit')+r('sens','Kamera həssaslığı',.3,2.5,.1)+`<label class="line"><span>Nişan köməyi</span><input type="checkbox" data-set="assist" ${settings.assist?'checked':''}></label><label class="line"><span>Mikrofonda əks-səda susdurma (dinamikdən oynayanda)</span><input type="checkbox" data-set="micEcho" ${settings.micEcho?'checked':''}></label><p class="hint">Söndürülü olanda oyun səsi təmiz qalır. Açanda telefon zəng rejiminə keçə və səs zəifləyə bilər.</p>`,{keep})}
 function pausePanel(){UI.show('pause','Fasilə',`<div class="menu-list">${UI.btn('Davam et','close',0,'main')}${UI.btn('İnventar','inv')}${UI.btn('Hazırlama','craft')}${UI.btn('Sığınacaq','shelter')}${UI.btn('Tapşırıqlar','missions')}${UI.btn('Xəritə','map')}${NET.active?UI.btn('Otaq və mikrofon','online'):''}${UI.btn('Parametrlər','settings')}${UI.btn('Yadda saxla','save')}${UI.btn('Əsas menyu','menu')}</div>`)}
 function action(a){const[c,v]=a.split(':');SND.init();SND.fx.click();
 const again=()=>{const o=UI.open||'';if(o==='inv')invPanel(null,true);else if(o==='loot')lootPanel(true);else if(o==='craft')craftPanel(true);else if(o==='shelter')shelterPanel(true);else if(o.startsWith('room:'))roomPanel(o.slice(5),true)};
@@ -1941,7 +1945,7 @@ addEventListener('mouseup',()=>{drag=null;if(mouseDown){mouseDown=false;touch.at
 addEventListener('mousemove',e=>{if(!running||UI.open)return;if(document.pointerLockElement===cv||drag)look(e.movementX,e.movementY,.0026)});
 addEventListener('wheel',e=>{if(UI.open||!running)return;if(e.shiftKey)cam.dist=clamp(cam.dist+(e.deltaY||e.deltaX)*.004,3,9);else selectHot(((S.sel||0)+(e.deltaY>0?1:7))%8)},{passive:true});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&!b.disabled)action(b.dataset.a)});
-document.addEventListener('input',e=>{const k=e.target.dataset.set;if(!k)return;settings[k]=e.target.type==='checkbox'?e.target.checked:+e.target.value;Object.assign(SND.vol,{master:settings.master,music:settings.music,sfx:settings.sfx,amb:settings.amb});SND.init();SND.apply();GFX.resize();store(SKEY,settings)});
+document.addEventListener('input',e=>{const k=e.target.dataset.set;if(!k)return;settings[k]=e.target.type==='checkbox'?e.target.checked:+e.target.value;Object.assign(SND.vol,{master:settings.master,music:settings.music,sfx:settings.sfx,amb:settings.amb});SND.init();SND.apply();GFX.resize();store(SKEY,settings);if(k==='micEcho')NET.remode(settings.micEcho).catch(()=>UI.toast('Mikrofonu yenidən açmaq alınmadı','bad'))});
 document.addEventListener('input',e=>{const k=e.target.dataset.gfx;if(!k)return;const v=e.target.type==='checkbox'?+e.target.checked:+e.target.value;setGfx({[k]:v,preset:'custom'});if(e.target.tagName==='SELECT')settingsPanel(true)});
 $('#hotbar').addEventListener('pointerdown',e=>{const b=e.target.closest('[data-h]');if(b&&!UI.open){e.preventDefault();SND.init();selectHot(+b.dataset.h,true)}});
 $('[data-v]').addEventListener('pointerdown',e=>{e.preventDefault();toggleView()});
@@ -2171,11 +2175,12 @@ UI.show('online','Online oyun',`<div class="box"><label class="line"><span>Adın
 function roomInfo(){if(!NET.active)return;UI.show('room-info','Otaq',`<p class="lead">Otaq kodu: <b style="font-size:28px;letter-spacing:5px;user-select:all">${NET.code}</b></p>
 <p>Oyunçular: ${[esc(myName)+' (sən)',...[...remotes.values()].map(r=>esc(r.name))].join(', ')}</p>
 <p>Danışmaq üçün mikrofonu yandır. <b>Zombilər səsini eşidir</b>: pıçıltıda az, qışqıranda uzaqdan.</p>
+<p class="hint">Oyun səsinin təmiz qalması üçün qulaqlıq tax. Dinamikdən oynayırsansa və dostların əks-səda eşidirsə, Parametrlərdə "əks-səda susdurma"nı aç. Bluetooth qulaqlığın mikrofonu səsi özü zəiflədir, simli qulaqlıq daha yaxşıdır.</p>
 <div class="row">${UI.btn(NET.micOn?'Mikrofonu söndür':'Mikrofonu yandır','mic',0,'main')}${NET.code?UI.btn('Kodu kopyala','mpcopy'):''}${UI.btn('Oyuna davam','close')}${UI.btn('Otaqdan çıx','menu')}</div>`)}
 let joining=false;
 async function mpConnect(isJoin){if(joining)return;const name=($('#mp-name').value||'').trim().slice(0,14)||'Oyunçu',code=$('#mp-code').value;settings.name=name;store(SKEY,settings);myName=name;
 joining=true;$('#mp-msg').textContent='Qoşulur…';try{isJoin?await NET.join(code):await NET.host();startOnline()}catch(e){const el=$('#mp-msg');if(el)el.textContent=e.message;else UI.toast(e.message,'bad')}joining=false}
-async function toggleMic(){try{const on=await NET.mic(!NET.micOn);UI.toast(on?'Mikrofon açıqdır: zombilər səni eşidir':'Mikrofon söndürüldü',on?'gold':'')}catch(e){UI.toast(e.name==='NotAllowedError'?'Mikrofona icazə verilmədi':e.message,'bad')}
+async function toggleMic(){try{const on=await NET.mic(!NET.micOn,settings.micEcho);UI.toast(on?(settings.micEcho?'Mikrofon açıqdır: zombilər səni eşidir':'Mikrofon açıqdır, qulaqlıq taxmaq yaxşıdır. Zombilər səni eşidir'):'Mikrofon söndürüldü',on?'gold':'')}catch(e){UI.toast(e.name==='NotAllowedError'?'Mikrofona icazə verilmədi':e.message,'bad')}
 $('#top [data-a=mic]').classList.toggle('live',NET.micOn);if(UI.open==='room-info')roomInfo()}
 function drawRemotes(){const{box,mat,place}=GFX;for(const r of remotes.values()){if((r.x>500)!==inside()||dist2(r.x,r.z,P.x,P.z)>env.far)continue;if(r.car)continue;
 drawHuman({rig:r.rig||(r.rig={}),x:r.x,z:r.z,y:r.y,a:r.a,phase:r.phase,speed:r.speed,crouch:r.crouch,air:r.y>0,swing:r.swing,aim:r.aim&&r.weapon&&ITEMS[r.weapon][5].ammo,weapon:r.weapon,skin:[.76,.56,.42],cloth:COLORS[r.col].slice(),pants:[.2,.22,.18],pack:true,hero:true,dead:r.hp<=0?1:0})}}
